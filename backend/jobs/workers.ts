@@ -1,5 +1,7 @@
 import { Worker, Job } from "bullmq";
 import Task from "../models/Task.js";
+import Account from "../models/Account.js";
+import { resolveAccountId } from "../utils/accountRefs.js";
 import { pullNotionTasks, pushTaskToNotion } from "../services/notionSync.js";
 import { pushTaskToSalesforce, pullTasksFromSalesforce } from "../services/salesforceService.js";
 import { runPersonSync } from "./personSync.js";
@@ -106,17 +108,41 @@ async function sfWritebackProcessor(job: Job): Promise<void> {
 }
 
 /**
+ * Whether a task may be written to the server's Notion database (#264).
+ *
+ * NOTION_TASKS_DATABASE_ID and NOTION_API_KEY are the owner's personal Notion,
+ * so only the owner's tasks go there. Until accounts have an owner role, that is
+ * an admin (exactly one account today). A task with no owner came in from the
+ * owner's own Notion or Salesforce and keeps syncing. An owner id that resolves
+ * to no account is refused.
+ */
+async function mayWriteTaskToNotion(ownerId: string | null | undefined): Promise<boolean> {
+    if (!ownerId) return true;
+    const accountId = await resolveAccountId(String(ownerId));
+    if (!accountId) return false;
+    const owner = await Account.findById(accountId).select("appRole");
+    return owner?.appRole === "admin";
+}
+
+/**
  * Push a single task to Notion (create or update).
  * Writes notionPageId and notionLastSynced back to MongoDB.
  * Job data must include { taskId: string }.
  */
-async function notionWritebackProcessor(job: Job): Promise<void> {
+export async function notionWritebackProcessor(job: Job): Promise<void> {
     const { taskId } = job.data as { taskId: string };
     if (!taskId) throw new Error("notion-writeback job missing taskId");
 
     const task = await Task.findById(taskId);
     if (!task) {
         console.warn(`[bullmq] notion-writeback: task ${taskId} not found, skipping`);
+        return;
+    }
+
+    // Checked here rather than where jobs are enqueued, so it covers every
+    // producer (the task routes, the Salesforce poll) and jobs already queued.
+    if (!(await mayWriteTaskToNotion(task.ownerId))) {
+        console.log(`[bullmq] notion-writeback: task ${taskId} isn't the Notion owner's, skipping`);
         return;
     }
 

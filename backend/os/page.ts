@@ -1,4 +1,5 @@
 import { renderPage } from "../utils/adminUi.js";
+import { keepScrollScript } from "../utils/keepScroll.js";
 import { centralTime, esc } from "./format.js";
 import { ADMIN_PAGES } from "./commands.js";
 import { MIC_BUTTON, MIC_NOTE, MIC_STYLES, micScript } from "./mic.js";
@@ -427,6 +428,7 @@ export function renderOverviewPage({ token, now, overview, sources, refreshMs = 
         <script>${micScript()}</script>
         <script>${voiceScript()}</script>
         <script>${runWatchScript(token)}</script>
+        <script>${keepScrollScript([".os-layout"])}</script>
         <script>
         // Reload while the page is visible; catch up as soon as a hidden tab comes back.
         // Never while the ask box is in use (typing, waiting, or speaking a reply).

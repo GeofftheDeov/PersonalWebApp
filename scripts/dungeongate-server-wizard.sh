@@ -236,7 +236,9 @@ case "${1:-}" in
 esac
 
 ACCOUNT=913447902637
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# In Git Bash, C:/... rather than /c/...: git, node and aws are Windows programs, and the path
+# rewriting that would translate it for them is switched off below.
+ROOT=$(cd "$(dirname "$0")/.." && { pwd -W 2>/dev/null || pwd; })
 SERVICE=$NAME   # and the task definition's family
 CONTAINER=dungeongate-server
 PORT=3000

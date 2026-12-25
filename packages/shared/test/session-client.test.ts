@@ -203,6 +203,39 @@ test("logout asks the backend to clear the cookie, then clears the client", asyn
   assert.equal((await page(b).session.ensure()).status, "signedOut", "and a reload is signed out too");
 });
 
+test("a gated page doesn't leave for the login page until the logout has gone through", async () => {
+  const b = browser();
+  const seen: string[] = [];
+  const slow: typeof fetch = async (input, init) => {
+    if (!String(input).endsWith("/logout")) return b.fetch(input, init);
+    assert.equal(init?.keepalive, true, "and it outlives the page if the person leaves by themselves");
+    await new Promise((r) => setTimeout(r, 50));
+    const res = await b.fetch(input, init);
+    seen.push("logged out");
+    return res;
+  };
+  const { session } = page(b, "/campaigns", { fetch: slow, navigate: (url) => { seen.push(url); } });
+  await session.login("gm@example.test", PASSWORD);
+  session.subscribe(() => { if (session.getState().status === "signedOut") session.redirectToLogin(); });
+  const done = session.logout();
+  assert.equal(session.getState().status, "signedOut", "the page shows it at once");
+  await done;
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(seen, ["logged out", "/login?redirect=%2Fcampaigns"]);
+});
+
+test("a logout the backend refuses still ends at the login page", async () => {
+  const b = browser();
+  const down: typeof fetch = (input, init) =>
+    String(input).endsWith("/logout") ? Promise.reject(new TypeError("Failed to fetch")) : b.fetch(input, init);
+  const { session, visits } = page(b, "/campaigns", { fetch: down });
+  await session.login("gm@example.test", PASSWORD);
+  session.subscribe(() => { if (session.getState().status === "signedOut") session.redirectToLogin(); });
+  await assert.rejects(session.logout());
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(visits, ["/login?redirect=%2Fcampaigns"]);
+});
+
 test("logging out on one site logs the other out: they share the parent-domain cookie", async () => {
   const b = browser();
   const portfolio = page(b).session;

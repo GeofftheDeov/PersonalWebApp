@@ -55,6 +55,8 @@ export interface ApiRequestOptions {
   body?: unknown;
   headers?: HeadersInit;
   signal?: AbortSignal;
+  /** Finish the call even if the page is left before the reply. */
+  keepalive?: boolean;
   /**
    * A bearer token for this call, over the client's `getToken`. `null` sends
    * none. For bearer clients; the browser apps use the cookie.
@@ -146,6 +148,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       body,
       credentials: "same-origin",
       signal: init.signal,
+      keepalive: init.keepalive,
     });
     const parsed = await readBody(res);
     if (!res.ok) {

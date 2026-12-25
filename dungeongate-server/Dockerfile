@@ -2,7 +2,7 @@
 # (.aws/DUNGEONGATE_SERVER.md). The game's module isn't in the image: it's published into the
 # running server from the DungeonGate repo, and lives with the data on EFS.
 #
-#   docker buildx build --platform linux/amd64 -t <ecr>/dungeongate-server:2.6.1 --push dungeongate-server
+# .github/workflows/dungeongate-server-image.yml builds and tests it on PRs, and pushes it from main.
 FROM debian:bookworm-slim
 
 # Keep in step with the CLI that publishes the module (spacetime --version in the DungeonGate repo).

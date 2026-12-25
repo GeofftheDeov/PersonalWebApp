@@ -20,7 +20,7 @@ other. A workflow builds and pushes the image; nothing but the wizard changes wh
 | `.github/workflows/dungeongate-server-image.yml` | Builds and tests the image on PRs; on `dev` and `main`, tags it and pushes it to ECR |
 | `scripts/dungeongate-server-image-tag.sh` | The image's tag: SpacetimeDB's version and git's hash of `dungeongate-server/` |
 | `.aws/dungeongate-server-dev-task-definition.json`, `.aws/dungeongate-server-task-definition.json` | 0.5 vCPU, 1 GB, the EFS volume |
-| `scripts/dungeongate-server-wizard.sh` | Sets all of it up, for `dev` or `prod`: ECR, security groups, EFS access point, target group, ALB rules, service, DNS |
+| `scripts/dungeongate-server-wizard.sh` | Sets all of it up, for `dev` or `prod`: ECR, security groups, EFS access point, log group, target group, ALB rules, service, DNS |
 
 The game's module isn't in the image. It's published into the running server from the DungeonGate repo, and kept
 on EFS with the data.

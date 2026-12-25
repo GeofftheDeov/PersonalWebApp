@@ -63,3 +63,7 @@ Hearthside's load balancer rule, certificate, DNS and Google origins are set up 
 `scripts/hearthside-wizard.sh dev` (then `prod`). Its last stage turns on `HEARTHSIDE_LIVE`, the GitHub environment
 variable that gives the backend `HEARTHSIDE_URL` and the portfolio's build `NEXT_PUBLIC_HEARTHSIDE_URL` (for its
 redirects to Hearthside, #234). Until then the Hearthside container runs but nothing routes or links to it.
+
+DungeonGate's game server is a SpacetimeDB of its own, a separate ECS service behind the same ALB at
+`play.geoffthedeov.net`, set up by hand with `scripts/dungeongate-server-wizard.sh`
+(see [.aws/DUNGEONGATE_SERVER.md](.aws/DUNGEONGATE_SERVER.md)).

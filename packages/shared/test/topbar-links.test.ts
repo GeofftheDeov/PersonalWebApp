@@ -1,7 +1,7 @@
 /**
  * Where the top bar's items go on each site (#216, spec #69). On the
  * portfolio they're its own pages, as before. On Hearthside the portfolio's
- * items (the brand, About, Dashboard, the Paperclip menu, Profile) go to the
+ * items (the brand, About, Dashboard, the Paperclip menu, Profile, DungeonGate) go to the
  * portfolio's host, from configuration, and "Game Night" is Hearthside's own
  * home. Admin stays off Hearthside: the admin portal still takes a token in
  * its URL, which the bar fetches same-origin (#210), until #242 moves it onto
@@ -20,6 +20,7 @@ test("on the portfolio, every item is one of its own pages, as before", () => {
     dashboard: "/dashboard",
     paperclip: { org: "/paperclip/org", issues: "/paperclip/issues", budgets: "/paperclip/budgets" },
     profile: "/profile",
+    dungeongate: "/dungeongate",
     gameNight: "/game-night",
     admin: true,
   });
@@ -53,6 +54,7 @@ test("on Hearthside, the portfolio's items go to the portfolio host and Game Nig
       budgets: "https://deov.geoffthedeov.net/paperclip/budgets",
     },
     profile: "https://deov.geoffthedeov.net/profile",
+    dungeongate: "https://deov.geoffthedeov.net/dungeongate",
     gameNight: "/",
     admin: false,
   });

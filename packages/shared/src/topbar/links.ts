@@ -12,6 +12,8 @@ export interface TopBarLinks {
   paperclip: { org: string; issues: string; budgets: string };
   profile: string;
   gameNight: string;
+  /** DungeonGate's landing page, on the portfolio. */
+  dungeongate: string;
   /** Whether the Admin item shows (to admins). */
   admin: boolean;
 }
@@ -22,6 +24,7 @@ const PORTFOLIO_PATHS = {
   dashboard: "/dashboard",
   paperclip: { org: "/paperclip/org", issues: "/paperclip/issues", budgets: "/paperclip/budgets" },
   profile: "/profile",
+  dungeongate: "/dungeongate",
 } as const;
 
 /**
@@ -33,7 +36,7 @@ const PORTFOLIO_PATHS = {
  *   there rather than through the 308 from `/game-night`; until then it's the
  *   portfolio's own `/game-night`.
  * - On Hearthside: the portfolio's items (the brand, About, Dashboard, the
- *   Paperclip menu, Profile) go to `portfolioUrl`, the portfolio's origin from
+ *   Paperclip menu, Profile, DungeonGate) go to `portfolioUrl`, the portfolio's origin from
  *   the app's configuration; "Game Night" is Hearthside's `/`. Admin doesn't
  *   show: the admin portal still takes a token in its URL, which the bar asks
  *   for same-origin (#210), until #242 moves the portal onto the cookie.
@@ -60,6 +63,7 @@ export function topBarLinks(site: TopBarSite, portfolioUrl?: string, hearthsideU
       budgets: on(PORTFOLIO_PATHS.paperclip.budgets),
     },
     profile: on(PORTFOLIO_PATHS.profile),
+    dungeongate: on(PORTFOLIO_PATHS.dungeongate),
     gameNight: "/",
     admin: false,
   };

@@ -213,6 +213,7 @@ export default function TopBar({ site, letters, portfolioUrl, hearthsideUrl, onM
                   <div className="absolute top-full left-0 mt-2 min-w-[10rem] border-4 border-black bg-white dark:bg-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] z-50 flex flex-col">
                     <Link href={links.profile} onClick={() => setMoreOpen(false)} className={dropdownItemCls} tabIndex={0}>PROFILE</Link>
                     <Link href={links.gameNight} onClick={() => setMoreOpen(false)} className={dropdownItemCls} tabIndex={0}>GAME NIGHT</Link>
+                    <Link href={links.dungeongate} onClick={() => setMoreOpen(false)} className={dropdownItemCls} tabIndex={0}>DUNGEONGATE</Link>
                   </div>
                 )}
               </div>
@@ -297,6 +298,7 @@ export default function TopBar({ site, letters, portfolioUrl, hearthsideUrl, onM
                   <div className="flex flex-col items-center gap-3 pt-1">
                     <Link href={links.profile} onClick={closeMenu} className={mobileSubLinkCls}>PROFILE</Link>
                     <Link href={links.gameNight} onClick={closeMenu} className={mobileSubLinkCls}>GAME NIGHT</Link>
+                    <Link href={links.dungeongate} onClick={closeMenu} className={mobileSubLinkCls}>DUNGEONGATE</Link>
                   </div>
                 )}
               </div>

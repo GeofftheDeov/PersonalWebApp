@@ -184,48 +184,31 @@ finish() {
 # Replace the example below. Set TOTAL_STAGES to match the stages you write.
 # ──────────────────────────────────────────────────────────────────────────
 
-# DungeonGate's downloads: a private S3 bucket behind CloudFront, holding the installers that
-# /dungeongate/download offers and the game updates itself from. What's in it and how it's
-# filled: .aws/DUNGEONGATE_DOWNLOADS.md.
+# DungeonGate's downloads: a private S3 bucket holding the installers. The site's backend hands the
+# people an admin has let in a link that works for a few minutes; nobody else gets anything.
+# What's in it and how it's filled: .aws/DUNGEONGATE_DOWNLOADS.md.
 #
-#   scripts/dungeongate-downloads-wizard.sh dev      then prod
-#   scripts/dungeongate-downloads-wizard.sh prod
-#
-# Dev and prod share the bucket and the distribution, each with a folder of its own, so the
-# second run only has stage 4 to do.
+#   scripts/dungeongate-downloads-wizard.sh          once, for dev and prod
 #
 # Stages:
 #    1  Tools and account
 #    2  The bucket, private
-#    3  CloudFront, the only thing that may read it
-#    4  The portfolio's task definition: DUNGEONGATE_DOWNLOADS_URL
+#    3  The backend may read it
 #
-# Needs: aws (CLI v2, signed in to account 913447902637 with rights to S3 and CloudFront), git, node
-# and curl. Git Bash is fine. Every change shows its command and asks first; checks run without
-# asking, and finished stages are skipped.
+# Needs: aws (CLI v2, signed in to account 913447902637 with rights to S3 and IAM). Git Bash is
+# fine. Every change shows its command and asks first; checks run without asking, and finished
+# stages are skipped.
 
 case "${1:-}" in
-  dev)
-    ENV_NAME=dev
-    FOLDER=dungeongate-dev
-    TASK_DEF=.aws/dev-task-definition.json
-    PAGE=https://deov.geoffthedeov.net/dungeongate/download ;;
-  prod)
-    ENV_NAME=prod
-    FOLDER=dungeongate
-    TASK_DEF=.aws/backend-task-definition.json
-    PAGE=https://geoffthedeov.net/dungeongate/download ;;
-  -h|--help) printf 'Usage: %s dev|prod\n  Sets up where DungeonGate'"'"'s installers are kept. See .aws/DUNGEONGATE_DOWNLOADS.md.\n' "$0"; exit 0 ;;
-  *) printf 'Usage: %s dev|prod\n' "$0" >&2; exit 2 ;;
+  "") ;;
+  -h|--help) printf 'Usage: %s\n  Sets up where DungeonGate'"'"'s installers are kept. See .aws/DUNGEONGATE_DOWNLOADS.md.\n' "$0"; exit 0 ;;
+  *) printf 'Usage: %s\n' "$0" >&2; exit 2 ;;
 esac
 
 ACCOUNT=913447902637
-# In Git Bash, C:/... rather than /c/...: node and aws are Windows programs, and the path
-# rewriting that would translate it for them is switched off below.
-ROOT=$(cd "$(dirname "$0")/.." && { pwd -W 2>/dev/null || pwd; })
 BUCKET=dungeongate-downloads
-OAC_NAME=dungeongate-downloads
-COMMENT="DungeonGate installers"   # how a later run finds the distribution
+ROLE=ecsTaskRole               # what the site's containers run as, in dev and prod
+POLICY_NAME=dungeongate-downloads
 
 # Git Bash rewrites arguments that start with "/" into Windows paths.
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
@@ -233,17 +216,11 @@ export AWS_REGION=us-east-2 AWS_DEFAULT_REGION=us-east-2 AWS_PAGER=""
 
 # The AWS CLI on Windows ends its lines with CRLF; strip the CRs.
 aws() { command aws "$@" | tr -d '\r'; }
-# js 'code' args... : run a small node program; stdin is available as IN.
-js() {
-  local code="$1"; shift
-  node -e "const IN=(()=>{try{return require('fs').readFileSync(0,'utf8')}catch{return ''}})(); $code" "$@" | tr -d '\r'
-}
-
 pass() { printf '  %s✓ %s%s\n' "$GREEN" "$1" "$RESET"; }
 bad()  { printf '  %s✗ %s%s\n' "$RED" "$1" "$RESET"; }
 stop() {
   bad "$1"
-  note "Fix that, then re-run: $0 $ENV_NAME (finished stages are checked and skipped)."
+  note "Fix that, then re-run: $0 (finished stages are checked and skipped)."
   exit 1
 }
 show_cmd() {
@@ -273,16 +250,13 @@ none() { [[ -z "$1" || "$1" == "None" || "$1" == "null" ]]; }
 
 # ──────────────────────────────────────────────────────────────────────────
 
-TOTAL_STAGES=4
+TOTAL_STAGES=3
 
-banner "DungeonGate's downloads, for $ENV_NAME"
+banner "DungeonGate's downloads"
 
 # ── 1 ─────────────────────────────────────────────────────────────────────
 stage "Tools and account"
-for tool in aws git node curl; do
-  command -v "$tool" >/dev/null 2>&1 || stop "$tool isn't on PATH."
-done
-pass "aws, git, node and curl found"
+command -v aws >/dev/null 2>&1 || stop "aws isn't on PATH."
 ID=$(aws sts get-caller-identity --query '[Account,Arn]' --output text 2>/dev/null) || stop "aws isn't signed in (try: aws configure, or aws sso login)."
 [[ "${ID%%$'\t'*}" == "$ACCOUNT" ]] || stop "aws is signed in to account ${ID%%$'\t'*}, not $ACCOUNT."
 pass "AWS: ${ID#*$'\t'}"
@@ -306,75 +280,32 @@ if [[ "$BLOCKED" == $'True\tTrue\tTrue\tTrue' ]]; then
 else
   change "Block public access:" aws s3api put-public-access-block --bucket "$BUCKET" --public-access-block-configuration \
     "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true" \
-    || stop "It must stay private: CloudFront is the way in."
+    || stop "It must stay private."
+fi
+POLICY=$(aws s3api get-bucket-policy --bucket "$BUCKET" --query Policy --output text 2>&1) || true
+if grep -q NoSuchBucketPolicy <<<"$POLICY"; then
+  pass "it has no policy letting anything else in"
+else
+  say "It has a policy that lets something in without asking the site:"
+  note "$POLICY"
+  change "Remove it:" aws s3api delete-bucket-policy --bucket "$BUCKET" || stop "The installers can be downloaded around the site."
 fi
 pause
 
 # ── 3 ─────────────────────────────────────────────────────────────────────
-stage "CloudFront in front of it"
-say "Its free tier (1 TB out a month) covers testers' downloads; S3 alone charges for each gigabyte."
-find_distribution() {
-  read -r DIST CF_DOMAIN < <(aws cloudfront list-distributions \
-    --query "DistributionList.Items[?Comment=='$COMMENT'].[Id,DomainName] | [0]" --output text) || true
-}
-DIST="" CF_DOMAIN=""
-find_distribution
-if none "$DIST"; then
-  OAC=$(aws cloudfront list-origin-access-controls --query "OriginAccessControlList.Items[?Name=='$OAC_NAME'].Id | [0]" --output text)
-  if none "$OAC"; then
-    change "Create the identity it reads the bucket with:" aws cloudfront create-origin-access-control \
-      --origin-access-control-config "Name=$OAC_NAME,SigningProtocol=sigv4,SigningBehavior=always,OriginAccessControlOriginType=s3" \
-      --query OriginAccessControl.Id --output text || stop "CloudFront can't read a private bucket without it."
-    OAC="$CHANGE_OUT"
-  fi
-  # 658327ea-… is the managed CachingOptimized policy: it goes by each file's Cache-Control
-  CONFIG=$(js 'const [bucket,oac,comment]=process.argv.slice(1), get={Quantity:2,Items:["GET","HEAD"]};
-    console.log(JSON.stringify({CallerReference:bucket+"-1",Comment:comment,Enabled:true,PriceClass:"PriceClass_100",
-      Origins:{Quantity:1,Items:[{Id:"s3",DomainName:bucket+".s3.us-east-2.amazonaws.com",OriginAccessControlId:oac,S3OriginConfig:{OriginAccessIdentity:""}}]},
-      DefaultCacheBehavior:{TargetOriginId:"s3",ViewerProtocolPolicy:"redirect-to-https",
-        CachePolicyId:"658327ea-f89d-4fab-a63d-7e88639e58f6",AllowedMethods:{...get,CachedMethods:get},Compress:false}}))' \
-    "$BUCKET" "$OAC" "$COMMENT" </dev/null)
-  change "Create the distribution:" aws cloudfront create-distribution --distribution-config "$CONFIG" \
-    --query 'Distribution.[Id,DomainName]' --output text || stop "The installers can't be downloaded without it."
-  read -r DIST CF_DOMAIN <<<"$CHANGE_OUT"
-else
-  pass "distribution $DIST exists: https://$CF_DOMAIN"
-fi
-DIST_ARN="arn:aws:cloudfront::$ACCOUNT:distribution/$DIST"
-POLICY=$(aws s3api get-bucket-policy --bucket "$BUCKET" --query Policy --output text 2>/dev/null || true)
-if [[ "$POLICY" == *"$DIST_ARN"* ]]; then
-  pass "CloudFront may read the bucket"
-else
-  change "Let that distribution, and nothing else, read the bucket:" aws s3api put-bucket-policy --bucket "$BUCKET" --policy \
-    "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"cloudfront.amazonaws.com\"},\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::$BUCKET/*\",\"Condition\":{\"StringEquals\":{\"AWS:SourceArn\":\"$DIST_ARN\"}}}]}" \
+stage "The backend may read it"
+say "The links it hands out carry its own permission to read a file, for a few minutes."
+HAVE=$(aws iam get-role-policy --role-name "$ROLE" --policy-name "$POLICY_NAME" --query PolicyDocument --output json 2>&1) || true
+if [[ "$HAVE" == *"arn:aws:s3:::$BUCKET/*"* ]]; then
+  pass "$ROLE may read s3://$BUCKET"
+elif [[ "$HAVE" == *NoSuchEntity* ]]; then
+  change "Let $ROLE read the installers, and nothing more:" aws iam put-role-policy --role-name "$ROLE" --policy-name "$POLICY_NAME" \
+    --policy-document "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::$BUCKET/*\"}]}" \
     || stop "Every download would be refused without it."
-fi
-say "Waiting until CloudFront has rolled it out (a few minutes the first time)..."
-aws cloudfront wait distribution-deployed --id "$DIST" || stop "It isn't rolled out yet."
-pass "https://$CF_DOMAIN is up"
-pause
-
-# ── 4 ─────────────────────────────────────────────────────────────────────
-stage "The $ENV_NAME portfolio"
-URL="https://$CF_DOMAIN/$FOLDER"
-# Kept as it was but for the one variable; read when a page is asked for, so a deploy is enough
-js 'const fs=require("fs"), [f,value]=process.argv.slice(1), s=fs.readFileSync(f,"utf8"), d=JSON.parse(s);
-    const env=d.containerDefinitions.find(c=>c.name==="frontend").environment, name="DUNGEONGATE_DOWNLOADS_URL";
-    const have=env.find(e=>e.name===name);
-    if (have) have.value=value; else env.push({name,value});
-    fs.writeFileSync(f, JSON.stringify(d,null,4)+(s.endsWith("\n")?"\n":""));' "$ROOT/$TASK_DEF" "$URL" </dev/null
-pass "$TASK_DEF has DUNGEONGATE_DOWNLOADS_URL=$URL"
-if ! git -C "$ROOT" diff --quiet HEAD -- "$TASK_DEF"; then
-  warn "Commit it and open a PR: the next $ENV_NAME deploy picks it up."
-  SKIPPED+=("commit $TASK_DEF (DUNGEONGATE_DOWNLOADS_URL)")
-fi
-LATEST=$(curl -sS -m 15 -o /dev/null -w '%{http_code}' "$URL/latest.json" || true)
-if [[ "$LATEST" == 200 ]]; then
-  pass "a version is out: $URL/latest.json"
 else
-  note "Nothing is uploaded for $ENV_NAME yet. In the DungeonGate repo: release\\release.ps1 publish$([[ $ENV_NAME == dev ]] && echo ' -Dev' || true)"
+  stop "Couldn't check $ROLE's policy: $HAVE"
 fi
-note "Players get it from $PAGE"
+note "Put a version there from the DungeonGate repo: release\\release.ps1 publish -Dev"
 pause "Press Enter to finish"
 
 finish

@@ -252,7 +252,6 @@ export async function startStack(): Promise<{ stack: Stack; stop: () => Promise<
       HOSTNAME: "127.0.0.1",
       // As deployed once Hearthside is live (#217): the dashboard's "Open in Hearthside" goes there (#233).
       NEXT_PUBLIC_HEARTHSIDE_URL: hearthside,
-      DUNGEONGATE_DOWNLOADS_URL: downloads.url,
     }, logs);
     servers.push(portfolioServer);
     const hearthsideServer = startServer("hearthside", ["https-server.js"], path.join(REPO, "hearthside"), {
@@ -282,6 +281,7 @@ export async function startStack(): Promise<{ stack: Stack; stop: () => Promise<
       SESSION_COOKIE_ORIGINS: [portfolio, hearthside].join(","),
       FRONTEND_URL: portfolio,
       HEARTHSIDE_URL: hearthside,
+      ...downloads.env,
     }, logs);
     servers.push(backendServer);
 

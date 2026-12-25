@@ -1,12 +1,12 @@
 /**
  * DungeonGate's pages on the portfolio: the landing page, open to anyone,
- * with its domain picker and the way to the download page; the download page
- * and the links the game updates through; and the item in the top bar's More
- * menu that leads there. The stack serves a stand-in latest.json
- * (e2e/stack/downloads.ts).
+ * with its domain picker and the way to the download page; the download page,
+ * for the testers an admin has let in, and the address the game updates
+ * from; and the item in the top bar's More menu that leads there. The stack
+ * has a stand-in for the bucket (e2e/stack/downloads.ts).
  */
 import { request } from "@playwright/test";
-import { test, expect } from "../../fixtures";
+import { test, expect, makeAdmin } from "../../fixtures";
 import { FAKE_RELEASE } from "../../stack/downloads";
 
 /** A page's first visit compiles it (dev mode): give it the navigation budget. */
@@ -26,37 +26,77 @@ test("signed out, the landing page shows the game, its domains, and the way to t
 
   await page.getByRole("link", { name: "Download", exact: true }).click();
   await expect(page).toHaveURL(/\/dungeongate\/download$/, FIRST_LOAD);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Enter the Gate");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Testers only");
   await page.getByRole("link", { name: "Back to DungeonGate" }).click();
   await expect(page).toHaveURL(/\/dungeongate$/);
 });
 
-test("the download page offers the newest version, and its links lead to the installers", async ({ page, stack }) => {
-  await page.goto("/dungeongate/download");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Enter the Gate", FIRST_LOAD);
-  await expect(page.getByText(`DungeonGate ${FAKE_RELEASE.version} for Windows`)).toBeVisible();
-  await expect(page.getByText("700 MB")).toBeVisible();
-  await expect(page.getByRole("heading", { name: `New in ${FAKE_RELEASE.version}` })).toBeVisible();
-  await expect(page.getByText("The first playtest")).toBeVisible();
-  await expect(page.getByText("Five domains")).toBeVisible();
-  const download = page.getByRole("link", { name: "Download for Windows" });
-  await expect(download).toHaveAttribute("href", `/dungeongate/download/${FAKE_RELEASE.version}`);
+test("an admin lets a tester in, who can then download the game, and takes it away again", async ({ page, stack, newPerson, signIn, browser }) => {
+  const admin = await newPerson("Gate Keeper");
+  await makeAdmin(stack, admin.id);
+  const tester = await newPerson("Brave Tester");
 
-  // Where the button goes, where the game goes for an update, and where "latest" goes. Node's
-  // HTTP client doesn't use the browser's host rules, so ask 127.0.0.1 with the real Host header.
-  const portfolio = new URL(stack.portfolio);
-  const api = await request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { host: portfolio.host } });
+  // Signed out: the way to sign in, and back here.
+  await page.goto("/dungeongate/download");
+  const heading = page.getByRole("heading", { level: 1 });
+  await expect(heading).toHaveText("Testers only", FIRST_LOAD);
+  await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveAttribute(
+    "href", "/login?redirect=%2Fdungeongate%2Fdownload");
+
+  // Signed in, not let in: nothing of the game.
+  await signIn(tester);
+  await page.reload();
+  await expect(page.getByText("This account hasn't been let in yet")).toBeVisible();
+  await expect(page.getByText(tester.email)).toBeVisible();
+  await expect(page.getByText(FAKE_RELEASE.version)).toHaveCount(0);
+
+  const keeper = await browser.newContext({ baseURL: stack.portfolio, ignoreHTTPSErrors: true });
   try {
-    const get = (path: string) => api.get(`https://127.0.0.1:${portfolio.port}${path}`, { maxRedirects: 0 });
-    const installer = `/dungeongate/v${FAKE_RELEASE.version}/DungeonGate-Setup.exe`;
-    for (const path of [`/dungeongate/download/${FAKE_RELEASE.version}`, "/dungeongate/download/latest"]) {
-      const res = await get(path);
-      expect(res.status(), path).toBe(302);
-      expect(new URL(res.headers()["location"]).pathname, path).toBe(installer);
+    await signIn(admin, keeper);
+    const gate = await keeper.newPage();
+    await gate.goto("/dungeongate/download");
+    const testers = gate.getByRole("region", { name: "Testers" });
+    await testers.getByLabel("Email or handle#1234").fill("nobody@people.test");
+    await testers.getByRole("button", { name: "Let in" }).click();
+    await expect(testers.getByRole("alert")).toContainText("They have to sign up first");
+    await testers.getByLabel("Email or handle#1234").fill(tester.email);
+    await testers.getByRole("button", { name: "Let in" }).click();
+    await expect(testers.getByRole("listitem").filter({ hasText: tester.email })).toBeVisible();
+
+    await page.reload();
+    await expect(heading).toHaveText("Enter the Gate");
+    await expect(page.getByText(`DungeonGate ${FAKE_RELEASE.version} for Windows`)).toBeVisible();
+    await expect(page.getByText("700 MB")).toBeVisible();
+    await expect(page.getByRole("heading", { name: `New in ${FAKE_RELEASE.version}` })).toBeVisible();
+    await expect(page.getByText("Five domains")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Testers" })).toHaveCount(0);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Download for Windows" }).click(),
+    ]);
+    expect(download.suggestedFilename()).toBe("DungeonGate-Setup.exe");
+
+    // The address an installed game updates from, as the admin copies it into a build. Node's HTTP
+    // client doesn't use the browser's host rules, so ask 127.0.0.1 with the real Host header.
+    await testers.getByText("Update address for the build").click();
+    const address = new URL((await testers.locator("code", { hasText: "?key=" }).innerText()).replace("{version}", FAKE_RELEASE.version));
+    const api = await request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { host: address.host } });
+    try {
+      const get = (query: string) => api.get(`https://127.0.0.1:${address.port}${address.pathname}${query}`, { maxRedirects: 0 });
+      const update = await get(address.search);
+      expect(update.status()).toBe(302);
+      expect(update.headers()["location"]).toContain(`/v${FAKE_RELEASE.version}/DungeonGate-Setup.exe?`);
+      expect((await get("")).status()).toBe(403);
+    } finally {
+      await api.dispose();
     }
-    expect((await get("/dungeongate/download/not-a-version")).status()).toBe(404);
+
+    await testers.getByRole("button", { name: `Remove ${tester.email}` }).click();
+    await expect(testers.getByText(tester.email)).toHaveCount(0);
+    await page.reload();
+    await expect(heading).toHaveText("Testers only");
   } finally {
-    await api.dispose();
+    await keeper.close();
   }
 });
 

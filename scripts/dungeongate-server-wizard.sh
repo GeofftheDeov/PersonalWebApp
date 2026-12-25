@@ -199,7 +199,7 @@ finish() {
 #    1  Tools and accounts
 #    2  The image in ECR (the "DungeonGate server image" workflow pushes it)
 #    3  Security groups: the ALB may reach port 3000, the task may reach EFS
-#    4  EFS access point and the task definition
+#    4  EFS access point, log group and the task definition
 #    5  Target group
 #    6  ALB rules: only what the game uses, everything else 403
 #    7  The ECS service: one task, stopped before its replacement starts
@@ -207,7 +207,7 @@ finish() {
 #    9  Check from outside, and how to publish the module
 #
 # Needs: aws (CLI v2, signed in to account 913447902637 with rights to ECS, ECR, ELBv2, EC2
-# security groups, EFS, Route 53 and ACM), git, node and curl. Git Bash is fine.
+# security groups, EFS, CloudWatch Logs, Route 53 and ACM), git, node and curl. Git Bash is fine.
 # Every change shows its command and asks first; checks run without asking. What it creates is
 # noted in ~/.pwa-dungeongate-<env>-wizard.env (DUNGEONGATE_WIZARD_STATE to move it).
 
@@ -425,7 +425,7 @@ fi
 pause
 
 # ── 4 ─────────────────────────────────────────────────────────────────────
-stage "EFS access point and the task definition"
+stage "EFS access point, log group and the task definition"
 say "The server's data and the keys that sign players' logins live in /$AP_NAME on EFS"
 say "($EFS_ID, beside Paperclip's), owned by uid 1000 as the container runs."
 AP_ID=$(aws efs describe-access-points --file-system-id "$EFS_ID" --query "AccessPoints[?Name=='$AP_NAME'].AccessPointId | [0]" --output text)
@@ -439,6 +439,15 @@ else
   pass "access point $AP_NAME is $AP_ID"
 fi
 write_env DUNGEONGATE_ACCESS_POINT "$AP_ID"
+# The task's execution role may write logs but not create the group, and without one no task starts.
+LOG_GROUP="/ecs/$NAME"
+HAVE_GROUP=$(aws logs describe-log-groups --log-group-name-prefix "$LOG_GROUP" --query "logGroups[?logGroupName=='$LOG_GROUP'].logGroupName | [0]" --output text)
+if none "$HAVE_GROUP"; then
+  change "Create log group $LOG_GROUP:" aws logs create-log-group --log-group-name "$LOG_GROUP" || stop "Without it the task can't start."
+  change "Keep its logs for 30 days:" aws logs put-retention-policy --log-group-name "$LOG_GROUP" --retention-in-days 30     || warn "its logs are kept forever"
+else
+  pass "log group $LOG_GROUP exists"
+fi
 # The access point and image go into the file in the repo, so it says what runs: commit it.
 js 'const fs=require("fs"), f=process.argv[1], d=JSON.parse(fs.readFileSync(f,"utf8"));
     d.volumes[0].efsVolumeConfiguration.authorizationConfig.accessPointId=process.argv[2];

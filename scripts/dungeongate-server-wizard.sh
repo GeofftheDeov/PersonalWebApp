@@ -185,16 +185,19 @@ finish() {
 # ──────────────────────────────────────────────────────────────────────────
 
 # DungeonGate's game server: a standalone SpacetimeDB as its own Fargate service, its data on
-# EFS, reached by the game at https://$HOST through the portfolio's ALB. What it is and how to
-# run it day to day: .aws/DUNGEONGATE_SERVER.md.
+# EFS, once per environment, reached by the game at https://$HOST through the
+# portfolio's ALB. What it is and how to run it day to day: .aws/DUNGEONGATE_SERVER.md.
 #
-#   scripts/dungeongate-server-wizard.sh          once, and again to roll out a new image
-#                                                 or the task definition (finished stages are
-#                                                 checked and skipped)
+#   scripts/dungeongate-server-wizard.sh dev      then prod. Again to roll out a new image or
+#   scripts/dungeongate-server-wizard.sh prod     task definition (finished stages are checked
+#                                                 and skipped)
+#
+# Dev and prod share the ALB, the EFS file system and the image; everything else, the data and
+# the login keys included, is their own.
 #
 # Stages:
 #    1  Tools and accounts
-#    2  The image in ECR (the "DungeonGate server image" workflow pushes it from main)
+#    2  The image in ECR (the "DungeonGate server image" workflow pushes it)
 #    3  Security groups: the ALB may reach port 3000, the task may reach EFS
 #    4  EFS access point and the task definition
 #    5  Target group
@@ -206,36 +209,51 @@ finish() {
 # Needs: aws (CLI v2, signed in to account 913447902637 with rights to ECS, ECR, ELBv2, EC2
 # security groups, EFS, Route 53 and ACM), git, node and curl. Git Bash is fine.
 # Every change shows its command and asks first; checks run without asking. What it creates is
-# noted in ~/.pwa-dungeongate-wizard.env (DUNGEONGATE_WIZARD_STATE to move it).
+# noted in ~/.pwa-dungeongate-<env>-wizard.env (DUNGEONGATE_WIZARD_STATE to move it).
 
 case "${1:-}" in
-  "") ;;
-  -h|--help) printf 'Usage: %s\n  Sets up DungeonGate'"'"'s game server on ECS. See .aws/DUNGEONGATE_SERVER.md.\n' "$0"; exit 0 ;;
-  *) printf 'Usage: %s\n' "$0" >&2; exit 2 ;;
+  dev)
+    ENV_NAME=dev
+    # The portfolio's service: the game server shares its cluster, subnets and ALB.
+    CLUSTER=dev-cluster
+    PORTFOLIO_SERVICE=personal-web-app-dev-service
+    NAME=dungeongate-server-dev
+    HOST=play-dev.geoffthedeov.net
+    BRANCH=dev
+    TUNNEL="release\\tunnel.ps1 -Dev"
+    TUNNEL_PORT=3011 ;;
+  prod)
+    ENV_NAME=prod
+    CLUSTER=artistic-hippopotamus-hw7oq2
+    PORTFOLIO_SERVICE=personal-web-app-task-definition-service-4t236x8c
+    NAME=dungeongate-server
+    HOST=play.geoffthedeov.net
+    BRANCH=main
+    TUNNEL="release\\tunnel.ps1"
+    TUNNEL_PORT=3010 ;;
+  -h|--help) printf 'Usage: %s dev|prod\n  Sets up DungeonGate'"'"'s game server on ECS. See .aws/DUNGEONGATE_SERVER.md.\n' "$0"; exit 0 ;;
+  *) printf 'Usage: %s dev|prod\n' "$0" >&2; exit 2 ;;
 esac
 
 ACCOUNT=913447902637
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-# The portfolio's prod service: the game server shares its cluster, subnets and ALB.
-CLUSTER=artistic-hippopotamus-hw7oq2
-PORTFOLIO_SERVICE=personal-web-app-task-definition-service-4t236x8c
-SERVICE=dungeongate-server
+SERVICE=$NAME   # and the task definition's family
 CONTAINER=dungeongate-server
 PORT=3000
-HOST="${DUNGEONGATE_HOST:-play.geoffthedeov.net}"
+HOST="${DUNGEONGATE_HOST:-$HOST}"
 DATABASE=dungeongate
-ECR_REPO=dungeongate-server
-TG_NAME=dungeongate-server
-SG_NAME=dungeongate-server
+ECR_REPO=dungeongate-server   # one for both
+TG_NAME=$NAME
+SG_NAME=$NAME
 EFS_ID=fs-0823aab1d7700df09
-AP_NAME=dungeongate-server
-TASK_DEF_FILE="$ROOT/.aws/dungeongate-server-task-definition.json"
+AP_NAME=$NAME
+TASK_DEF_FILE="$ROOT/.aws/$NAME-task-definition.json"
 ZONE_NAME=geoffthedeov.net
 TAG=$("$ROOT/scripts/dungeongate-server-image-tag.sh")
 VERSION="${TAG%-*}"   # SpacetimeDB's
 IMAGE="$ACCOUNT.dkr.ecr.us-east-2.amazonaws.com/$ECR_REPO:$TAG"
 
-ENV_FILE="${DUNGEONGATE_WIZARD_STATE:-$HOME/.pwa-dungeongate-wizard.env}"
+ENV_FILE="${DUNGEONGATE_WIZARD_STATE:-$HOME/.pwa-dungeongate-$ENV_NAME-wizard.env}"
 
 # Git Bash rewrites arguments that start with "/" into Windows paths.
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
@@ -253,7 +271,7 @@ pass() { printf '  %s✓ %s%s\n' "$GREEN" "$1" "$RESET"; }
 bad()  { printf '  %s✗ %s%s\n' "$RED" "$1" "$RESET"; }
 stop() {
   bad "$1"
-  note "Fix that, then re-run: $0 (finished stages are checked and skipped)."
+  note "Fix that, then re-run: $0 $ENV_NAME (finished stages are checked and skipped)."
   exit 1
 }
 show_cmd() {
@@ -314,7 +332,7 @@ find_zone() {
 
 TOTAL_STAGES=9
 
-banner "DungeonGate's game server: https://$HOST"
+banner "DungeonGate's $ENV_NAME game server: https://$HOST"
 
 # ── 1 ─────────────────────────────────────────────────────────────────────
 stage "Tools and accounts"
@@ -353,8 +371,9 @@ if IMAGE_OUT=$(aws ecr describe-images --repository-name "$ECR_REPO" --image-ids
   pass "$IMAGE is in ECR (pushed $IMAGE_OUT)"
 elif grep -q ImageNotFoundException <<<"$IMAGE_OUT"; then
   say "$IMAGE isn't in ECR. The \"DungeonGate server image\" workflow pushes it when"
-  say "dungeongate-server/ changes on main. If this version of it is on main already, run it by hand:"
-  note "  gh workflow run dungeongate-server-image.yml --ref main"
+  say "dungeongate-server/ changes on $BRANCH. If this version of it is there already, see how its run went:"
+  note "  gh run list --workflow dungeongate-server-image.yml --branch $BRANCH"
+  note "  gh run rerun <its id>"
   stop "The service needs the image."
 else
   stop "Couldn't look for $IMAGE: $IMAGE_OUT"
@@ -434,7 +453,7 @@ else
 fi
 if git -C "$ROOT" diff --quiet -- "$TASK_DEF_FILE"; then :; else
   warn "$TASK_DEF_FILE now names access point $AP_ID and $IMAGE: commit it."
-  SKIPPED+=("commit .aws/dungeongate-server-task-definition.json (access point and image)")
+  SKIPPED+=("commit .aws/$NAME-task-definition.json (access point and image)")
 fi
 pause
 
@@ -538,6 +557,10 @@ elif [[ "${SVC%%$'\t'*}" != "$FAMILY_LATEST" ]]; then
 else
   pass "$SERVICE runs ${FAMILY_LATEST##*/}"
 fi
+if [[ "${SVC##*$'\t'}" == 0 ]]; then
+  change "It's switched off (0 tasks). Switch it on:" aws ecs update-service --cluster "$CLUSTER" --service "$SERVICE" \
+    --desired-count 1 --query 'service.desiredCount' --output text || stop "The remaining checks need it running."
+fi
 say "Waiting for the target to turn healthy (up to 10 minutes)..."
 HEALTH=""
 for _ in $(seq 1 40); do
@@ -546,7 +569,7 @@ for _ in $(seq 1 40); do
   printf '  %s%s%s\n' "$DIM" "targets: ${HEALTH:-none yet}" "$RESET"
   sleep 15
 done
-some_healthy "$HEALTH" || stop "No healthy target after 10 minutes ($HEALTH). The task's log: aws logs tail /ecs/dungeongate-server --since 15m"
+some_healthy "$HEALTH" || stop "No healthy target after 10 minutes ($HEALTH). The task's log: aws logs tail /ecs/$NAME --since 15m"
 pass "$TG_NAME: $HEALTH"
 pause
 
@@ -596,10 +619,17 @@ SUB=$(curl -sS -m 15 -o /dev/null -w '%{http_code}' "https://$HOST/v1/database/$
 [[ "$SUB" != 403 ]] && pass "the game's connection path reaches SpacetimeDB ($SUB without a WebSocket upgrade)" \
   || warn "/v1/database/$DATABASE/subscribe was refused: the game couldn't connect."
 say "Now the module. From the DungeonGate repo, in two terminals:"
-note "  powershell -ExecutionPolicy Bypass -File release\\tunnel.ps1      (keep it open)"
-note "  cd server; spacetime publish --server http://127.0.0.1:3010 --bin-path target/wasm32-unknown-unknown/release/dungeongate_server.wasm $DATABASE"
-say "Then set \"server\": \"https://$HOST\" in release/release.json. release.ps1 publishes through"
-say "the same tunnel from then on."
+note "  powershell -ExecutionPolicy Bypass -File $TUNNEL      (keep it open)"
+note "  cd server; spacetime publish --server http://127.0.0.1:$TUNNEL_PORT --bin-path target/wasm32-unknown-unknown/release/dungeongate_server.wasm $DATABASE"
+if [[ "$ENV_NAME" == dev ]]; then
+  say "Then play on it: set GameNetworkManager's Host to https://$HOST in Unity, or start a build of"
+  say "the same version with: DungeonGate.exe -server https://$HOST"
+  say "Switch it off when nobody's testing (its data stays):"
+  note "  aws ecs update-service --cluster $CLUSTER --service $SERVICE --desired-count 0"
+else
+  say "Built games play here (\"server\" in the DungeonGate repo's release/release.json), and release.ps1"
+  say "publishes through the same tunnel from then on."
+fi
 warn "Whoever publishes first owns the database: always publish with the same spacetime login."
 pause "Press Enter to finish"
 

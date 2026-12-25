@@ -64,7 +64,8 @@ Hearthside's load balancer rule, certificate, DNS and Google origins are set up 
 variable that gives the backend `HEARTHSIDE_URL` and the portfolio's build `NEXT_PUBLIC_HEARTHSIDE_URL` (for its
 redirects to Hearthside, #234). Until then the Hearthside container runs but nothing routes or links to it.
 
-DungeonGate's game server is a SpacetimeDB of its own, a separate ECS service behind the same ALB at
-`play.geoffthedeov.net`, set up and rolled out by hand with `scripts/dungeongate-server-wizard.sh`. Its image is
-built on PRs and pushed from `main` by `dungeongate-server-image.yml`
+DungeonGate's game server is a SpacetimeDB of its own, a separate ECS service behind the same ALB, at
+`play-dev.geoffthedeov.net` for dev and `play.geoffthedeov.net` for prod. Both are set up and rolled out by hand with
+`scripts/dungeongate-server-wizard.sh dev` (then `prod`). The image is built on PRs and pushed from `dev` and `main`
+by `dungeongate-server-image.yml`
 (see [.aws/DUNGEONGATE_SERVER.md](.aws/DUNGEONGATE_SERVER.md)).

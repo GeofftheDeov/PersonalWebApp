@@ -2,11 +2,13 @@ name: DungeonGate server image
 # The image of DungeonGate's game server (dungeongate-server/, .aws/DUNGEONGATE_SERVER.md).
 #
 # On a PR: builds it and runs it, and pushes nothing.
-# On main: does the same, then tags that very image and pushes it to ECR.
+# On dev and main: does the same, then tags that very image and pushes it to
+# ECR, unless it's there already. Dev and prod share the repository, and the tag
+# names the files, so prod runs the image dev tested.
 #
-# It never touches the running server. Moving the service onto a new image cuts
+# It never touches a running server. Moving a service onto a new image cuts
 # every player off for a moment, so that stays a decision: re-run
-# scripts/dungeongate-server-wizard.sh.
+# scripts/dungeongate-server-wizard.sh dev (or prod).
 on:
   pull_request:
     types:
@@ -18,12 +20,12 @@ on:
       - 'scripts/dungeongate-server-image-tag.sh'
       - '.github/workflows/dungeongate-server-image.yml'
   push:
-    branches: [ "main" ]
+    branches: [ "dev", "main" ]
     paths:
       - 'dungeongate-server/**'
       - 'scripts/dungeongate-server-image-tag.sh'
       - '.github/workflows/dungeongate-server-image.yml'
-  # To push main's image by hand. Any other ref only builds and tests.
+  # By hand. Any ref but dev and main only builds and tests.
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -82,11 +84,11 @@ jobs:
           docker rm -f server
 
       - name: Keep the image for the push
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'
         run: docker save dungeongate-server:test | gzip > "$RUNNER_TEMP/image.tar.gz"
 
       - name: Hand it over
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
           name: dungeongate-server-image
@@ -97,11 +99,11 @@ jobs:
 
   push:
     name: Push game server image
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: production
+    environment: ${{ github.ref == 'refs/heads/main' && 'production' || 'development' }}
     env:
       TAG: ${{ needs.build.outputs.tag }}
     steps:
@@ -124,7 +126,7 @@ jobs:
             echo "Created ECR repository $ECR_REPOSITORY."
           else
             echo "$out"
-            echo "::error::No ECR repository $ECR_REPOSITORY, and the deploy user can't create it. Run scripts/dungeongate-server-wizard.sh (its stage 2 creates it), then re-run this workflow."
+            echo "::error::No ECR repository $ECR_REPOSITORY, and the deploy user can't create it. Run scripts/dungeongate-server-wizard.sh dev (its stage 2 creates it), then re-run this workflow."
             exit 1
           fi
 
@@ -166,5 +168,5 @@ jobs:
           {
             echo "Pushed \`$IMAGE\`."
             echo
-            echo "The running server hasn't changed. To move it onto this image, run \`scripts/dungeongate-server-wizard.sh\` from this commit."
+            echo "No running server has changed. To move one onto this image, run \`scripts/dungeongate-server-wizard.sh dev\` (or \`prod\`) from this commit."
           } >> "$GITHUB_STEP_SUMMARY"

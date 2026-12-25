@@ -188,13 +188,13 @@ finish() {
 # EFS, reached by the game at https://$HOST through the portfolio's ALB. What it is and how to
 # run it day to day: .aws/DUNGEONGATE_SERVER.md.
 #
-#   scripts/dungeongate-server-wizard.sh          once, and again after changing the image
+#   scripts/dungeongate-server-wizard.sh          once, and again to roll out a new image
 #                                                 or the task definition (finished stages are
 #                                                 checked and skipped)
 #
 # Stages:
 #    1  Tools and accounts
-#    2  The image in ECR (built from dungeongate-server/ if its tag isn't there)
+#    2  The image in ECR (the "DungeonGate server image" workflow pushes it from main)
 #    3  Security groups: the ALB may reach port 3000, the task may reach EFS
 #    4  EFS access point and the task definition
 #    5  Target group
@@ -204,9 +204,9 @@ finish() {
 #    9  Check from outside, and how to publish the module
 #
 # Needs: aws (CLI v2, signed in to account 913447902637 with rights to ECS, ECR, ELBv2, EC2
-# security groups, EFS, Route 53 and ACM), docker (for stage 2), node and curl. Git Bash is
-# fine. Every change shows its command and asks first; checks run without asking. What it
-# creates is noted in ~/.pwa-dungeongate-wizard.env (DUNGEONGATE_WIZARD_STATE to move it).
+# security groups, EFS, Route 53 and ACM), git, node and curl. Git Bash is fine.
+# Every change shows its command and asks first; checks run without asking. What it creates is
+# noted in ~/.pwa-dungeongate-wizard.env (DUNGEONGATE_WIZARD_STATE to move it).
 
 case "${1:-}" in
   "") ;;
@@ -231,8 +231,9 @@ EFS_ID=fs-0823aab1d7700df09
 AP_NAME=dungeongate-server
 TASK_DEF_FILE="$ROOT/.aws/dungeongate-server-task-definition.json"
 ZONE_NAME=geoffthedeov.net
-VERSION=$(sed -n 's/^ARG SPACETIME_VERSION=//p' "$ROOT/dungeongate-server/Dockerfile")
-IMAGE="$ACCOUNT.dkr.ecr.us-east-2.amazonaws.com/$ECR_REPO:$VERSION"
+TAG=$("$ROOT/scripts/dungeongate-server-image-tag.sh")
+VERSION="${TAG%-*}"   # SpacetimeDB's
+IMAGE="$ACCOUNT.dkr.ecr.us-east-2.amazonaws.com/$ECR_REPO:$TAG"
 
 ENV_FILE="${DUNGEONGATE_WIZARD_STATE:-$HOME/.pwa-dungeongate-wizard.env}"
 
@@ -317,14 +318,13 @@ banner "DungeonGate's game server: https://$HOST"
 
 # ── 1 ─────────────────────────────────────────────────────────────────────
 stage "Tools and accounts"
-for tool in aws node curl; do
+for tool in aws git node curl; do
   command -v "$tool" >/dev/null 2>&1 || stop "$tool isn't on PATH."
 done
-pass "aws, node and curl found"
+pass "aws, git, node and curl found"
 ID=$(aws sts get-caller-identity --query '[Account,Arn]' --output text 2>/dev/null) || stop "aws isn't signed in (try: aws configure, or aws sso login)."
 [[ "${ID%%$'\t'*}" == "$ACCOUNT" ]] || stop "aws is signed in to account ${ID%%$'\t'*}, not $ACCOUNT."
 pass "AWS: ${ID#*$'\t'} (us-east-2)"
-none "$VERSION" && stop "Couldn't read SPACETIME_VERSION from dungeongate-server/Dockerfile."
 note "SpacetimeDB $VERSION · cluster $CLUSTER · service $SERVICE · https://$HOST"
 if command -v session-manager-plugin >/dev/null 2>&1; then
   pass "the Session Manager plugin is installed (publishing goes through it)"
@@ -334,28 +334,30 @@ fi
 pause
 
 # ── 2 ─────────────────────────────────────────────────────────────────────
-stage "The image: $ECR_REPO:$VERSION"
+stage "The image: $ECR_REPO:$TAG"
 say "SpacetimeDB $VERSION's standalone server and dungeongate-server/entrypoint.sh. The game's"
 say "module isn't in it: it's published into the running server, and kept on EFS."
 if ECR_OUT=$(aws ecr describe-repositories --repository-names "$ECR_REPO" 2>&1); then
   pass "ECR repository $ECR_REPO exists"
 elif grep -q RepositoryNotFoundException <<<"$ECR_OUT"; then
-  change "Create the repository (tags never move: one per SpacetimeDB version):" \
+  change "Create the repository (tags never move):" \
     aws ecr create-repository --repository-name "$ECR_REPO" --image-tag-mutability IMMUTABLE \
     --query 'repository.repositoryUri' --output text || stop "The image needs a repository."
 else
   stop "Couldn't check for ECR repository $ECR_REPO: $ECR_OUT"
 fi
-if aws ecr describe-images --repository-name "$ECR_REPO" --image-ids "imageTag=$VERSION" --query 'imageDetails[0].imageTags' --output text >/dev/null 2>&1; then
-  pass "$IMAGE is in ECR"
+if ! git -C "$ROOT" diff --quiet HEAD -- dungeongate-server; then
+  warn "dungeongate-server/ has changes that aren't committed. They aren't in this image."
+fi
+if IMAGE_OUT=$(aws ecr describe-images --repository-name "$ECR_REPO" --image-ids "imageTag=$TAG" --query 'imageDetails[0].imagePushedAt' --output text 2>&1); then
+  pass "$IMAGE is in ECR (pushed $IMAGE_OUT)"
+elif grep -q ImageNotFoundException <<<"$IMAGE_OUT"; then
+  say "$IMAGE isn't in ECR. The \"DungeonGate server image\" workflow pushes it when"
+  say "dungeongate-server/ changes on main. If this version of it is on main already, run it by hand:"
+  note "  gh workflow run dungeongate-server-image.yml --ref main"
+  stop "The service needs the image."
 else
-  command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 || stop "Docker isn't running; it's needed to build $IMAGE."
-  say "Building and pushing it (a minute or two):"
-  show_cmd docker buildx build --platform linux/amd64 -t "$IMAGE" --push "$ROOT/dungeongate-server"
-  confirm "Build and push?" || stop "The service needs the image."
-  aws ecr get-login-password | docker login --username AWS --password-stdin "${IMAGE%%/*}" >/dev/null || stop "docker couldn't log in to ECR."
-  docker buildx build --platform linux/amd64 -t "$IMAGE" --push "$ROOT/dungeongate-server" || stop "The build failed (its output is above)."
-  pass "pushed $IMAGE"
+  stop "Couldn't look for $IMAGE: $IMAGE_OUT"
 fi
 pause
 

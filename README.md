@@ -65,5 +65,6 @@ variable that gives the backend `HEARTHSIDE_URL` and the portfolio's build `NEXT
 redirects to Hearthside, #234). Until then the Hearthside container runs but nothing routes or links to it.
 
 DungeonGate's game server is a SpacetimeDB of its own, a separate ECS service behind the same ALB at
-`play.geoffthedeov.net`, set up by hand with `scripts/dungeongate-server-wizard.sh`
+`play.geoffthedeov.net`, set up and rolled out by hand with `scripts/dungeongate-server-wizard.sh`. Its image is
+built on PRs and pushed from `main` by `dungeongate-server-image.yml`
 (see [.aws/DUNGEONGATE_SERVER.md](.aws/DUNGEONGATE_SERVER.md)).

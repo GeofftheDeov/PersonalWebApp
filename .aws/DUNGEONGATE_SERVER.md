@@ -2,12 +2,15 @@
 
 The game (github.com/GeofftheDeov/DungeonGate) plays on a SpacetimeDB server. This runs one, standalone, as
 the ECS service `dungeongate-server` in the prod cluster (`artistic-hippopotamus-hw7oq2`), reached by the game at
-`https://play.geoffthedeov.net` through the portfolio's ALB. Nothing in the deploy workflows touches it.
+`https://play.geoffthedeov.net` through the portfolio's ALB. A workflow builds and pushes its image; nothing but the
+wizard changes what's running.
 
 | Piece | What |
 |---|---|
 | `dungeongate-server/Dockerfile` | SpacetimeDB's standalone server, version pinned (`SPACETIME_VERSION`) |
 | `dungeongate-server/entrypoint.sh` | Starts it with its data and its signing keys on EFS |
+| `.github/workflows/dungeongate-server-image.yml` | Builds and tests the image on PRs; on `main`, tags it and pushes it to ECR |
+| `scripts/dungeongate-server-image-tag.sh` | The image's tag: SpacetimeDB's version and git's hash of `dungeongate-server/` |
 | `.aws/dungeongate-server-task-definition.json` | 0.5 vCPU, 1 GB, the EFS volume |
 | `scripts/dungeongate-server-wizard.sh` | Sets all of it up: ECR, security groups, EFS access point, target group, ALB rules, service, DNS |
 
@@ -20,9 +23,22 @@ on EFS with the data.
 scripts/dungeongate-server-wizard.sh
 ```
 
-Every change shows its command and asks first. Re-running it checks each stage and skips what's done, so it's
-also how to roll out a changed image or task definition. It writes the EFS access point's id into the task
-definition file: commit that.
+Run it once `dungeongate-server/` is on `main` and the "DungeonGate server image" workflow has pushed the image.
+It doesn't need Docker. Every change shows its command and asks first. It writes the EFS access point's id and the
+image into the task definition file: commit that.
+
+## Changing the image
+
+1. Change `dungeongate-server/` in a PR. The workflow builds the image, starts it, replaces the container and checks
+   that a login from before still works. It pushes nothing.
+2. Once that's on `main`, the workflow runs again, then tags the image it just tested and pushes it. The running
+   server doesn't change.
+3. When a short reconnect won't bother anyone, run the wizard from `main`. It checks each stage, skips what's done,
+   registers the task definition with the new image and moves the service onto it. A changed task definition rolls
+   out the same way.
+
+The tag names the files the image is built from, so any change gets a new tag, and ECR tags don't move: an old image
+stays there to go back to.
 
 ## Why it's set up the way it is
 
@@ -71,8 +87,7 @@ needs the `ssmmessages:*` permissions ECS Exec uses (the role Paperclip's ECS Ex
 - **Upgrading SpacetimeDB:**
   1. Back up EFS.
   2. Raise `SPACETIME_VERSION` in the Dockerfile, and use the same CLI version in the DungeonGate repo.
-  3. Re-run the wizard: it builds the new tag, registers the task definition and moves the service onto it.
-  ECR tags don't move, so the old version stays there to go back to.
+  3. Roll it out as in [Changing the image](#changing-the-image).
 - **Cost:** about $18 a month for 0.5 vCPU and 1 GB in us-east-2, plus a little EFS. The game server's tick
   loop runs all day whether anyone plays or not, which is why it runs here and not on SpacetimeDB's hosted
   Maincloud, which bills per call.

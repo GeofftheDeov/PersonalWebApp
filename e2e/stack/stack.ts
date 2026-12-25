@@ -8,6 +8,7 @@
  *               it for cookies: Secure, on the parent domain, prod's cookie name
  *   portfolio   https://geoffthedeov.test:<port>             frontend/https-server.js
  *   Hearthside  https://hearthside.geoffthedeov.test:<port>  hearthside/https-server.js
+ *   downloads   http://127.0.0.1:<port>/dungeongate           ./downloads.ts, DungeonGate's latest.json
  *
  * The apps run in development mode (`next dev` behind their own servers), which
  * reads BACKEND_URL and NEXT_PUBLIC_PORTFOLIO_URL as it starts; a production
@@ -27,6 +28,7 @@ import https from "node:https";
 import net from "node:net";
 import path from "node:path";
 import { generate } from "selfsigned";
+import { serveDownloads } from "./downloads";
 import { ALL_HOSTS, PARENT_DOMAIN, PROD } from "./hosts";
 import { seedParty, type Party } from "./party";
 
@@ -209,7 +211,7 @@ function checkInstalled() {
 /** The environment without the backend's own settings, which a shell or CI job may carry. */
 export function cleanEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
-  const backendSettings = /^(DATABASE_URL|REDIS_URL|EVENT_BUS_|EMAIL_|ALPACA_|ANTHROPIC_|GOOGLE_|PAPERCLIP_|UPLOADS_|SF_|DISCORD_|OBSIDIAN_|VAULT_|SYNC_API_KEY|RUNNER_|AWS_|OS_ASK_|JWT_SECRET|SESSION_COOKIE_|FRONTEND_URL|HEARTHSIDE_URL|PORTFOLIO_ORIGINS|BACKEND_URL|NEXT_PUBLIC_|NODE_ENV|PORT$|HOSTNAME$|DEV_HOST$|SECONDARY_PORT$|TLS_)/;
+  const backendSettings = /^(DATABASE_URL|REDIS_URL|EVENT_BUS_|EMAIL_|ALPACA_|ANTHROPIC_|GOOGLE_|PAPERCLIP_|UPLOADS_|SF_|DISCORD_|OBSIDIAN_|VAULT_|SYNC_API_KEY|RUNNER_|AWS_|OS_ASK_|JWT_SECRET|SESSION_COOKIE_|FRONTEND_URL|HEARTHSIDE_URL|PORTFOLIO_ORIGINS|BACKEND_URL|NEXT_PUBLIC_|NODE_ENV|PORT$|HOSTNAME$|DEV_HOST$|SECONDARY_PORT$|TLS_|DUNGEONGATE_)/;
   for (const key of Object.keys(env)) if (backendSettings.test(key)) delete env[key];
   return env;
 }
@@ -224,8 +226,10 @@ export async function startStack(): Promise<{ stack: Stack; stop: () => Promise<
 
   const servers: Server[] = [];
   let databaseUrl = "";
+  let downloads: Awaited<ReturnType<typeof serveDownloads>> | null = null;
   const stop = async () => {
     for (const s of servers) kill(s);
+    await downloads?.close();
     if (databaseUrl) await runBackendScript(["scripts/e2e-database.ts", "drop", databaseUrl]).catch((e) => console.error(e.message));
   };
 
@@ -237,6 +241,7 @@ export async function startStack(): Promise<{ stack: Stack; stop: () => Promise<
     const tls = await makeCertificate(logs);
     const base = cleanEnv();
     const appEnv = { ...base, BACKEND_URL: backend, TLS_CERT_FILE: tls.cert, TLS_KEY_FILE: tls.key, NEXT_TELEMETRY_DISABLED: "1" };
+    downloads = await serveDownloads();
 
     // The apps first: compiling takes longest, and they need nothing but the backend's address.
     const portfolioServer = startServer("portfolio", ["https-server.js"], path.join(REPO, "frontend"), {
@@ -247,6 +252,7 @@ export async function startStack(): Promise<{ stack: Stack; stop: () => Promise<
       HOSTNAME: "127.0.0.1",
       // As deployed once Hearthside is live (#217): the dashboard's "Open in Hearthside" goes there (#233).
       NEXT_PUBLIC_HEARTHSIDE_URL: hearthside,
+      DUNGEONGATE_DOWNLOADS_URL: downloads.url,
     }, logs);
     servers.push(portfolioServer);
     const hearthsideServer = startServer("hearthside", ["https-server.js"], path.join(REPO, "hearthside"), {

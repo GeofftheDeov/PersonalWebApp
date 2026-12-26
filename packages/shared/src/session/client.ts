@@ -149,6 +149,9 @@ export interface SessionClient {
   loginUrl(returnTo?: string): string;
 }
 
+/** The longest the way to the login page waits for a logout to go through. */
+const LOGOUT_WAIT_MS = 5_000;
+
 function browserUrl(): string {
   if (typeof window === "undefined") return "/";
   const { pathname, search, hash } = window.location;
@@ -183,6 +186,8 @@ export function createSessionClient(options: SessionClientOptions = {}): Session
   /** Bumped on every login, logout and expiry, so an older answer can't overwrite a newer one. */
   let generation = 0;
   let redirecting = false;
+  /** While the backend is being told of a logout: leaving the page then could cancel it, and keep the cookie. */
+  let loggingOut: Promise<unknown> | null = null;
 
   function set(next: SessionState) {
     if (next === state) return;
@@ -282,7 +287,9 @@ export function createSessionClient(options: SessionClientOptions = {}): Session
     const onLogin = here === loginPath || here.startsWith(`${loginPath}?`) || here.startsWith(`${loginPath}#`);
     if (redirecting || onLogin) return;
     redirecting = true;
-    navigate(loginUrl(returnTo));
+    const url = loginUrl(returnTo);
+    if (loggingOut) loggingOut.then(() => navigate(url));
+    else navigate(url);
   }
 
   return {
@@ -298,10 +305,17 @@ export function createSessionClient(options: SessionClientOptions = {}): Session
     async logout() {
       supersede();
       asked = true;
+      // keepalive, for someone who closes the tab or goes elsewhere right away
+      const told = api.post("/api/users/logout", undefined, { keepalive: true });
+      const settled = Promise.race([told.catch(() => {}), new Promise((r) => setTimeout(r, LOGOUT_WAIT_MS))])
+        .then(() => { if (loggingOut === settled) loggingOut = null; });
+      loggingOut = settled;
       // Signed out here at once, whatever the backend says: the person asked
-      // to be, and a page they're sent to next mustn't still see them.
+      // to be, and a page they're sent to next mustn't still see them. A page
+      // that needs a session leaves for the login page on this change, once
+      // the backend has been told (redirectToLogin).
       set(SIGNED_OUT);
-      await api.post("/api/users/logout");
+      await told;
     },
     expire() {
       supersede();

@@ -1080,3 +1080,12 @@ CREATE TABLE loop_leases (
   next_due    timestamptz NOT NULL,
   claimed_at  timestamptz NOT NULL DEFAULT now()
 );
+
+-- ---------- DungeonGate testers (migrations/0011__dungeongate-testers.sql) ----------
+-- The accounts an admin has let download the game. Admins may without a row.
+
+CREATE TABLE dungeongate_testers (
+  account_id  uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+  granted_by  uuid REFERENCES accounts(id) ON DELETE SET NULL,
+  granted_at  timestamptz NOT NULL DEFAULT now()
+);

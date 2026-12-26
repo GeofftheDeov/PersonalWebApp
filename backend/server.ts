@@ -27,6 +27,7 @@ import leadRoutes from "./routes/leadRoutes.js";
 import accountRoutes from "./routes/accountRoutes.js";
 import dbRoutes from "./routes/dbRoutes.js";
 import adminRoutes from "./routes/adminRoutes.js";
+import dungeongateRoutes from "./routes/dungeongateRoutes.js";
 import runnerRoutes from "./routes/runnerRoutes.js";
 import campaignRoutes from "./routes/campaignRoutes.js";
 import taskRoutes from "./routes/taskRoutes.js";
@@ -106,7 +107,8 @@ app.use((req, res, next) => {
     // This middleware runs before /admin mounts, so every admin page load used to
     // write a valid JWT into CloudWatch in plaintext, readable for the log
     // group's whole retention period (#39). Redact before logging, not after.
-    console.log(`[BACKEND] ${req.method} ${req.url.replace(/([?&]token=)[^&]+/, "$1***")}`);
+    // ?key= is what a DungeonGate copy fetches its update with.
+    console.log(`[BACKEND] ${req.method} ${req.url.replace(/([?&](?:token|key)=)[^&]+/g, "$1***")}`);
     next();
 });
 app.use(express.json());
@@ -141,6 +143,7 @@ app.use("/api/campaign-invites", inviteRoutes);
 app.use("/api/runner", runnerRoutes); // PC skill runner (agentic OS); RUNNER_TOKEN auth
 app.use("/api/availability", availabilityRoutes);
 app.use("/api/planning", planningRoutes);
+app.use("/api/dungeongate", dungeongateRoutes); // the game's installers, and who may have them
 
 // Bell notifications + Table Talk posts for planning stage changes (#88).
 // Subscribes before the bus starts, which is when Redis picks its streams.

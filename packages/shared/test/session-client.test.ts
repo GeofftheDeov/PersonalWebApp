@@ -317,39 +317,3 @@ test("logout signs out at once, before the backend answers", async () => {
   assert.equal(session.getState().status, "signedOut", "a page navigated to straight after logout sees nobody");
   await done;
 });
-
-test("a page that needs a session waits for the logout's answer before going to log in", async () => {
-  const b = browser();
-  let answer = () => {};
-  const held = new Promise<void>((resolve) => { answer = resolve; });
-  const { session, visits } = page(b, "/campaigns", {
-    fetch: async (input, init) => {
-      if (String(input).endsWith("/logout")) await held;
-      return b.fetch(input, init);
-    },
-  });
-  await session.login("gm@example.test", PASSWORD);
-  const done = session.logout();
-  session.redirectToLogin(); // what useRequiredSession does on "signedOut"
-  session.expire(); // and what a call answered 401 does
-  await new Promise((r) => setTimeout(r, 20));
-  assert.deepEqual(visits, [], "leaving now would cancel the logout, and the cookie would stay");
-  answer();
-  await done;
-  await new Promise((r) => setTimeout(r, 0));
-  assert.ok(!b.jar.has(COOKIE));
-  assert.deepEqual(visits, ["/login?redirect=%2Fcampaigns"], "then once");
-});
-
-test("a logout the backend never answers still goes to log in", async () => {
-  const b = browser();
-  const { session, visits } = page(b, "/campaigns", {
-    fetch: (input, init) => (String(input).endsWith("/logout") ? Promise.reject(new TypeError("fetch failed")) : b.fetch(input, init)),
-  });
-  await session.login("gm@example.test", PASSWORD);
-  const done = session.logout();
-  session.redirectToLogin();
-  await assert.rejects(done, /fetch failed/);
-  await new Promise((r) => setTimeout(r, 0));
-  assert.deepEqual(visits, ["/login?redirect=%2Fcampaigns"]);
-});

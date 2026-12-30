@@ -143,7 +143,10 @@ export interface SessionClient {
    * once. Does nothing on the login page itself.
    */
   expire(): void;
-  /** Off to the login page with a return URL (default: where the browser is now). */
+  /**
+   * Off to the login page with a return URL (default: where the browser is now).
+   * During a logout it goes once the backend has answered.
+   */
   redirectToLogin(returnTo?: string): void;
   /** The login page's URL, returning to `returnTo` (default: where the browser is now). */
   loginUrl(returnTo?: string): string;
@@ -183,6 +186,8 @@ export function createSessionClient(options: SessionClientOptions = {}): Session
   /** Bumped on every login, logout and expiry, so an older answer can't overwrite a newer one. */
   let generation = 0;
   let redirecting = false;
+  /** The logout waiting for the backend's answer, if any. Settles, never rejects. */
+  let loggingOut: Promise<void> | null = null;
 
   function set(next: SessionState) {
     if (next === state) return;
@@ -277,12 +282,22 @@ export function createSessionClient(options: SessionClientOptions = {}): Session
     return `${loginPath}?${RETURN_PARAM}=${encodeURIComponent(back)}`;
   }
 
-  function redirectToLogin(returnTo?: string) {
+  function onLogin(): boolean {
     const here = currentUrl();
-    const onLogin = here === loginPath || here.startsWith(`${loginPath}?`) || here.startsWith(`${loginPath}#`);
-    if (redirecting || onLogin) return;
+    return here === loginPath || here.startsWith(`${loginPath}?`) || here.startsWith(`${loginPath}#`);
+  }
+
+  function redirectToLogin(returnTo?: string) {
+    if (redirecting || onLogin()) return;
     redirecting = true;
-    navigate(loginUrl(returnTo));
+    const url = loginUrl(returnTo);
+    if (!loggingOut) { navigate(url); return; }
+    // Leaving the page cancels its requests. A logout cancelled that way never
+    // clears the cookie, so the person would still be signed in, on both sites.
+    loggingOut.then(() => {
+      if (state.status === "signedOut" && !onLogin()) navigate(url);
+      else redirecting = false;
+    });
   }
 
   return {
@@ -298,10 +313,16 @@ export function createSessionClient(options: SessionClientOptions = {}): Session
     async logout() {
       supersede();
       asked = true;
+      const answer = api.post("/api/users/logout");
+      const settled: Promise<void> = answer.then(() => {}, () => {}).then(() => {
+        if (loggingOut === settled) loggingOut = null;
+      });
+      // Before the state changes: a page that needs a session redirects on that.
+      loggingOut = settled;
       // Signed out here at once, whatever the backend says: the person asked
       // to be, and a page they're sent to next mustn't still see them.
       set(SIGNED_OUT);
-      await api.post("/api/users/logout");
+      await answer;
     },
     expire() {
       supersede();

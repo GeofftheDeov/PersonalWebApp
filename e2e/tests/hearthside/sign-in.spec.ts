@@ -49,9 +49,16 @@ test("a wrong password says so, and a return URL off this site is ignored", asyn
 
 test("logging out on Hearthside logs you out of the portfolio", async ({ page, context, party, portfolio, signIn, stack }) => {
   await signIn(party.players[1]);
+  // A slow backend: the Hearth sends whoever's signed out to log in, and leaving before the logout is
+  // answered would cancel it, with the cookie still there.
+  await page.route("**/api/users/logout", async (route) => {
+    await new Promise((r) => setTimeout(r, 2_000));
+    await route.continue();
+  });
   await page.goto("/");
   await page.getByRole("button", { name: "LOGOUT" }).click();
   await expect(page.getByRole("link", { name: "LOGIN" }).first()).toBeVisible();
+  await expect(page).toHaveURL(/\/login\?redirect=%2F$/, FIRST_VISIT);
   await expect.poll(() => hasCookie(context, stack.cookie.name)).toBe(false);
 
   await page.goto(portfolio.url("/"));

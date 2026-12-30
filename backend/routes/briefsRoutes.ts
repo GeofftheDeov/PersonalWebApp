@@ -1,5 +1,6 @@
 import express from 'express';
 import { renderPage } from '../utils/adminUi.js';
+import { keepScrollScript } from '../utils/keepScroll.js';
 import { renderMarkdown } from '../utils/markdown.js';
 import { listBriefs, readBrief, BRIEF_DATE, type BriefMeta } from '../utils/briefs.js';
 import { vaultWikiLinkHref } from '../utils/vaultLinks.js';
@@ -138,6 +139,7 @@ router.get('/', async (req, res) => {
             </aside>
             <section class="briefs-main">${main}</section>
         </div>
+        <script>${keepScrollScript(['.briefs-main', '.briefs-side'])}</script>
         <script>
         const Q = '?token=' + encodeURIComponent(${JSON.stringify(token)});
         async function runSkill(btn) {
